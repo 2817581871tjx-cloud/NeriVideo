@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import moe.ouom.neriplayer.data.model.playback.effects.AudioOutputRoute
 import moe.ouom.nerivideo.data.VideoItem
+import moe.ouom.nerivideo.diagnostics.DiagnosticLog
 import moe.ouom.nerivideo.effects.EffectsController
 import moe.ouom.nerivideo.settings.HdrCalibration
 import moe.ouom.nerivideo.settings.PlaybackSettings
@@ -299,6 +300,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
             initializationDurationMs: Long,
         ) {
             updateStats { it.copy(videoDecoder = decoderName) }
+            DiagnosticLog.log(appContext, "DECODER", "视频解码器已初始化: $decoderName (耗时 ${initializationDurationMs}ms)")
         }
 
         override fun onAudioDecoderInitialized(
@@ -308,10 +310,16 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
             initializationDurationMs: Long,
         ) {
             updateStats { it.copy(audioDecoder = decoderName) }
+            DiagnosticLog.log(appContext, "DECODER", "音频解码器已初始化: $decoderName (耗时 ${initializationDurationMs}ms)")
         }
 
         override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
-            if (droppedFrames > 0) updateStats { it.copy(droppedFrames = it.droppedFrames + droppedFrames) }
+            if (droppedFrames > 0) {
+                updateStats { it.copy(droppedFrames = it.droppedFrames + droppedFrames) }
+                if (droppedFrames >= 5) {
+                    DiagnosticLog.log(appContext, "DECODER", "丢帧 droppedFrames=$droppedFrames elapsedMs=$elapsedMs")
+                }
+            }
         }
 
         override fun onVideoInputFormatChanged(
@@ -326,7 +334,51 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
                     videoFrameRate = if (fr.isFinite() && fr in 1f..240f) fr else it.videoFrameRate,
                 )
             }
+            DiagnosticLog.log(
+                appContext,
+                "VIDEO_FORMAT",
+                format.toDiagnosticString(),
+            )
         }
+
+        override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
+            DiagnosticLog.log(appContext, "STATE", "isPlaying=$isPlaying position=${player.currentPosition}")
+        }
+
+        override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
+            val name = when (state) {
+                androidx.media3.common.Player.STATE_IDLE -> "IDLE"
+                androidx.media3.common.Player.STATE_BUFFERING -> "BUFFERING"
+                androidx.media3.common.Player.STATE_READY -> "READY"
+                androidx.media3.common.Player.STATE_ENDED -> "ENDED"
+                else -> "STATE_$state"
+            }
+            DiagnosticLog.log(
+                appContext,
+                "STATE",
+                "playbackState=$name position=${runCatching { player.currentPosition }.getOrDefault(-1L)} buffered=${runCatching { player.bufferedPosition }.getOrDefault(-1L)} playWhenReady=${player.playWhenReady}",
+            )
+        }
+
+        override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: androidx.media3.common.PlaybackException) {
+            DiagnosticLog.logError(
+                appContext,
+                "PLAYBACK_ERROR",
+                "code=${error.errorCodeName} errorCode=${error.errorCode} message=${error.message} position=${runCatching { player.currentPosition }.getOrDefault(-1L)} playbackState=${player.playbackState} playWhenReady=${player.playWhenReady} ffmpegExtractor=$useFfmpegExtractor glPipeline=$glPipelineActive decoderMode=${currentVideoDecoderMode()} stats=${_decoderStats.value}",
+                error,
+            )
+        }
+    }
+
+    private fun Format.toDiagnosticString(): String = buildString {
+        append("codec=").append(codecs)
+        append(" mime=").append(sampleMimeType)
+        append(" ").append(width).append("x").append(height)
+        append(" frameRate=").append(frameRate)
+        append(" bitrate=").append(bitrate)
+        append(" color=").append(colorInfo?.let { "t=${it.colorTransfer} s=${it.colorSpace} r=${it.colorRange}" })
+        append(" hdr=").append(hdrKind().label)
+        if (language != null) append(" lang=").append(language)
     }
 
     private val tracksListener = object : androidx.media3.common.Player.Listener {
@@ -361,6 +413,9 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         if (!decoderManagerAttached) {
             // 极端兜底：把 controller 注册失败记录到日志，不影响基础播放
             android.util.Log.w("NeriVideo", "DecoderManager.attach failed; hardware codec switching disabled")
+            DiagnosticLog.logError(appContext, "ENGINE", "DecoderManager.attach failed; hardware codec switching disabled")
+        } else {
+            DiagnosticLog.log(appContext, "ENGINE", "VideoPlayerEngine 初始化完成 · ${DiagnosticLog.deviceSummary(appContext)}")
         }
         runCatching { effects.attachPlayer(player) }
         player.addAnalyticsListener(analyticsListener)
@@ -400,6 +455,12 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         mediaSourceFactory.setNativeAssRendering(settings.nativeAssRendering)
 
         applyVideoPipelineForOpen(useGlPipeline, settings.calibration, hdrSdrEnhanceActive, sharpenStrengthActive)
+
+        DiagnosticLog.log(
+            appContext,
+            "OPEN",
+            "item=${item.fileName} uri=${item.uri} size=${item.sizeBytes} duration=${item.durationMs} resolution=${item.width}x${item.height} mime=${item.mimeType} startPos=$startPositionMs playWhenReady=$playWhenReady extractor=${if (ffmpeg) "FFmpeg" else "Media3"} glPipeline=$useGlPipeline glActive=$glPipelineActive decoderMode=${currentVideoDecoderMode()} hdrToneMapping=${settings.hdrToneMapping} forceSdrWindow=${settings.forceSdrWindow} sdrBypassGl=${settings.sdrBypassGl} nativeAss=${settings.nativeAssRendering} lowPowerBuffer=${settings.lowPowerBuffering} subtitleConfigs=${externalSubtitleConfigs.size}",
+        )
 
         player.setMediaItem(buildMediaItem(item, externalSubtitleConfigs))
         player.prepare()
@@ -497,6 +558,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
     fun stopForBackground() {
         val item = currentItem ?: return
         val pos = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+        DiagnosticLog.log(appContext, "LIFECYCLE", "退到后台停止解码 item=${item.fileName} position=$pos")
         backgroundStoppedPosition = pos
         runCatching { player.playWhenReady = false }
         runCatching { player.stop() }
@@ -511,6 +573,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         val pos = backgroundStoppedPosition ?: return
         backgroundStoppedPosition = null
         if (player.playbackState != ExoPlayer.STATE_IDLE) return
+        DiagnosticLog.log(appContext, "LIFECYCLE", "回到前台恢复播放准备 item=${item.fileName} position=$pos")
         val settings = settingsStore.settings.value
         mediaSourceFactory.setFfmpegExtractor(useFfmpegExtractor)
         mediaSourceFactory.setNativeAssRendering(settings.nativeAssRendering)
@@ -528,6 +591,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         if (useFfmpegExtractor) return false
         val position = player.currentPosition.coerceAtLeast(0L)
         val play = player.playWhenReady || player.playbackState == ExoPlayer.STATE_READY
+        DiagnosticLog.log(appContext, "RETRY", "系统解封装失败，切换 FFmpeg 解封装重试: position=$position play=$play")
         open(item, position, play, forceFfmpegExtractor = true, useGlPipeline = glPipelineActive)
         return true
     }
@@ -554,6 +618,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         val position = player.currentPosition.coerceAtLeast(0L)
         val play = player.playWhenReady
         val ffmpeg = useFfmpegExtractor
+        DiagnosticLog.log(appContext, "RETRY", "重建视频解码器 mode=$mode position=$position play=$play ffmpegExtractor=$ffmpeg")
         player.stop()
         setVideoDecoderMode(mode)
         open(item, position, play, forceFfmpegExtractor = ffmpeg, useGlPipeline = glPipelineActive)
@@ -564,6 +629,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         val position = player.currentPosition.coerceAtLeast(0L)
         val play = player.playWhenReady
         val ffmpeg = useFfmpegExtractor
+        DiagnosticLog.log(appContext, "RETRY", "重建音频解码器 mode=$mode position=$position play=$play ffmpegExtractor=$ffmpeg")
         player.stop()
         setAudioDecoderMode(mode)
         open(item, position, play, forceFfmpegExtractor = ffmpeg, useGlPipeline = glPipelineActive)
@@ -575,6 +641,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         if (forceFfmpeg == useFfmpegExtractor) return
         val position = player.currentPosition.coerceAtLeast(0L)
         val play = player.playWhenReady || player.playbackState == ExoPlayer.STATE_READY
+        DiagnosticLog.log(appContext, "SWITCH", "切换解封装 forceFfmpeg=$forceFfmpeg position=$position play=$play")
         player.stop()
         open(item, position, play, forceFfmpegExtractor = forceFfmpeg, useGlPipeline = glPipelineActive)
     }
@@ -586,11 +653,13 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
         val position = player.currentPosition.coerceAtLeast(0L)
         val play = player.playWhenReady || player.playbackState == ExoPlayer.STATE_READY
         val ffmpeg = useFfmpegExtractor
+        DiagnosticLog.log(appContext, "RETRY", "关闭 GL 色彩管线并重开: position=$position play=$play ffmpegExtractor=$ffmpeg")
         player.stop()
         open(item, position, play, forceFfmpegExtractor = ffmpeg, useGlPipeline = false)
     }
 
     fun release() {
+        DiagnosticLog.log(appContext, "ENGINE", "释放播放器 currentItem=${currentItem?.fileName}")
         runCatching { effects.detachPlayer(player) }
         if (decoderManagerAttached) runCatching { decoderManager.detach() }
         decoderManagerAttached = false
@@ -607,6 +676,7 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
      */
     fun setExternalSubtitle(prepared: moe.ouom.nerivideo.subtitle.PreparedSubtitle?) {
         val item = currentItem ?: return
+        DiagnosticLog.log(appContext, "SUBTITLE", "设置外挂字幕: ${prepared?.label ?: "清除（回到内嵌字幕）"}")
         externalSubtitleConfigs = if (prepared == null) {
             pendingSelectSubtitleId = null
             emptyList()
@@ -685,6 +755,24 @@ class VideoPlayerEngine(context: Context, private val effects: EffectsController
             audio = pick(C.TRACK_TYPE_AUDIO, fallbackFirst = true),
             text = pick(C.TRACK_TYPE_TEXT, fallbackFirst = true),
         )
+    }
+
+    /** 供诊断日志心跳/错误记录使用的当前播放快照（仅手动开启日志时调用） */
+    fun diagnosticSnapshot(): String {
+        val formats = selectedFormats()
+        val videoGroups = runCatching { player.currentTracks.groups.count { it.type == C.TRACK_TYPE_VIDEO } }.getOrDefault(-1)
+        val audioGroups = runCatching { player.currentTracks.groups.count { it.type == C.TRACK_TYPE_AUDIO } }.getOrDefault(-1)
+        val textGroups = runCatching { player.currentTracks.groups.count { it.type == C.TRACK_TYPE_TEXT } }.getOrDefault(-1)
+        val pos = runCatching { player.currentPosition }.getOrDefault(-1L)
+        val dur = runCatching { player.duration }.getOrDefault(C.TIME_UNSET)
+        val buf = runCatching { player.bufferedPosition }.getOrDefault(-1L)
+        return "item=${currentItem?.fileName} pos=$pos dur=$dur buffered=$buf " +
+            "state=${player.playbackState} playWhenReady=${player.playWhenReady} " +
+            "decoderMode=${currentVideoDecoderMode()} decoderAttached=$decoderManagerAttached " +
+            "videoDecoder=${_decoderStats.value.videoDecoder} audioDecoder=${_decoderStats.value.audioDecoder} dropped=${_decoderStats.value.droppedFrames} " +
+            "extractor=${if (useFfmpegExtractor) "FFmpeg" else "Media3"} glPipeline=$glPipelineActive glAttached=$glEffectsAttached " +
+            "video=${formats.video?.toDiagnosticString()} audio=${formats.audio?.toDiagnosticString()} " +
+            "tracks(v/a/t)=$videoGroups/$audioGroups/$textGroups"
     }
 
     /**

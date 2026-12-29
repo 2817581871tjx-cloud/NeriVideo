@@ -126,6 +126,7 @@ import moe.ouom.nerivideo.data.PlaybackHistoryStore
 import moe.ouom.nerivideo.data.SavedSubtitle
 import moe.ouom.nerivideo.data.VideoItem
 import moe.ouom.nerivideo.data.formatDuration
+import moe.ouom.nerivideo.diagnostics.DiagnosticLog
 import moe.ouom.nerivideo.effects.EffectsController
 import moe.ouom.nerivideo.player.BitrateSample
 import moe.ouom.nerivideo.player.HdrKind
@@ -437,6 +438,11 @@ fun PlayerScreen(
                 startPos = progress.positionMs
             }
             val needGl = s.hdrToneMapping && !(s.sdrBypassGl && definitelySdr && s.calibration.isNeutral)
+            DiagnosticLog.log(
+                context,
+                "UI_OPEN",
+                "sameItem=$sameItem reopened=$reopened startPos=$startPos needGl=$needGl definitelySdr=$definitelySdr savedSubtitle=${savedSubtitle?.displayName} autoSubtitle=$autoSubtitleLabel playlist=${playlist.size} caliberation=${s.calibration} hdrToneMapping=${s.hdrToneMapping}",
+            )
             engine.open(
                 item = item,
                 startPositionMs = startPos,
@@ -531,6 +537,12 @@ fun PlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                DiagnosticLog.logError(
+                    context,
+                    "UI_ERROR",
+                    "onPlayerError code=${error.errorCodeName}(${error.errorCode}) message=${error.message} cause=${error.cause?.message} retryStage=$retryStage glFallbackTried=$glFallbackTried fatal=$fatalError position=${runCatching { player.currentPosition }.getOrDefault(-1L)} snapshot=${engine.diagnosticSnapshot()}",
+                    error,
+                )
                 // OpenGL 色调映射管线异常（个别机型 GL 驱动问题）→ 关闭 GL 管线直通兜底一次
                 val detail = (error.message ?: "") + " " + (error.cause?.message ?: "")
                 val glError = engine.glPipelineActive && !glFallbackTried && (
@@ -543,6 +555,7 @@ fun PlayerScreen(
                         detail.contains("OpenGL", true)
                     )
                 if (glError) {
+                    DiagnosticLog.log(context, "RETRY", "判定为 GL 色彩管线异常，关闭 GL 重开")
                     glFallbackTried = true
                     playbackStore.update { it.copy(hdrToneMapping = false, calibration = HdrCalibration()) }
                     engine.reopenWithoutGl()
@@ -564,12 +577,14 @@ fun PlayerScreen(
                     return
                 }
                 fatalError = "${error.errorCodeName}: ${error.message ?: error.cause?.message ?: ""}"
+                DiagnosticLog.logError(context, "FATAL", "自动降级全部失败，停止重试: ${fatalError}")
                 controlsVisible = true
             }
 
             override fun onTracksChanged(tracks: Tracks) {
                 tracksVersion++
                 runCatching { applyVideoSize(player.videoSize) }
+                DiagnosticLog.log(context, "TRACKS", engine.diagnosticSnapshot())
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -577,6 +592,7 @@ fun PlayerScreen(
                 // VideoSize.width/height 只是像素尺寸，必须乘 pixelWidthHeightRatio 才能得到实际显示宽高；
                 // 直接用裸宽高会把 2.2:1 / 2.35:1 片源当成 16:9，字幕层就会落到黑边里并被放大。
                 applyVideoSize(videoSize)
+                DiagnosticLog.log(context, "VIDEO_SIZE", "video=${videoSize.width}x${videoSize.height} pixelRatio=${videoSize.pixelWidthHeightRatio} display=${videoWidth}x${videoHeight}")
             }
 
             override fun onCues(cueList: MutableList<Cue>) {
@@ -603,6 +619,16 @@ fun PlayerScreen(
                 }
             }
             delay(200)
+        }
+    }
+
+    // 诊断日志心跳：手动开启时每 10 秒记录一次播放快照，用于定位「突然无法播放」/卡死
+    LaunchedEffect(engine, item.uri) {
+        while (true) {
+            delay(10_000)
+            if (DiagnosticLog.isEnabled(context)) {
+                DiagnosticLog.log(context, "HEARTBEAT", engine.diagnosticSnapshot())
+            }
         }
     }
 
@@ -1185,13 +1211,20 @@ fun PlayerScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PillButton(text = stringResource(R.string.player_retry)) {
+                            DiagnosticLog.log(context, "UI_RETRY", "用户点击错误页重试：强制 FFmpeg 解封装 + FFmpeg 软解")
                             fatalError = null
                             retryStage = 0
                             engine.setVideoDecoderMode(VideoDecoderMode.FFMPEG)
                             engine.setAudioDecoderMode(VideoDecoderMode.FFMPEG)
                             engine.open(item, forceFfmpegExtractor = true)
+                        }
+                        if (DiagnosticLog.isEnabled(context)) {
+                            PillButton(text = "分享日志") {
+                                runCatching { DiagnosticLog.share(context) }
+                                    .onFailure { showToast("分享失败：${it.message ?: "无法创建文件"}") }
+                            }
                         }
                         PillButton(text = stringResource(R.string.action_cancel)) { onBack() }
                     }

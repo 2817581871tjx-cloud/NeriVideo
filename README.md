@@ -20,7 +20,7 @@
 
 - **包名**：`moe.ouom.nerivideo`（与 NeriPlayer 的 `moe.ouom.neriplayer` 不同，可同机共存）
 - **应用名**：音理视频 / NeriVideo
-- **当前版本**：1.3.6（versionCode 21）
+- **当前版本**：1.3.7（versionCode 22）
 - **系统要求**：Android 9+（minSdk 28），ABI：`arm64-v8a` + `armeabi-v7a`
 - **最新安装包**：[GitHub Releases](https://github.com/2817581871tjx-cloud/NeriVideo/releases/latest)
 - **开源协议**：[GPL-3.0](LICENSE)
@@ -69,7 +69,8 @@
 ### 7. 界面
 
 - Jetpack Compose + Material 3 深色主题（深色中性底 + 淡紫主色，延续 NeriPlayer 视觉风格），中文界面。
-- 首页：按文件夹展示本地视频（MediaStore bucket，文件夹名 + 视频数量），点击文件夹后再展示其中视频；支持搜索文件夹/视频、列表/网格视图切换、文件夹内搜索、右下角播放按钮直接打开文件、目录授权、统一「设置」入口（音效与倍速、播放字幕与性能、其他）。
+- 首页：按文件夹展示本地视频（MediaStore bucket，文件夹名 + 视频数量），点击文件夹后再展示其中视频；支持搜索文件夹/视频、列表/网格视图切换、文件夹内搜索、右下角播放按钮直接打开文件、目录授权、统一「设置」入口（音效与倍速、播放字幕与性能、诊断日志、其他）。
+- 诊断日志（v1.3.7）：设置中手动开关，默认关闭；开启后记录播放状态、解码器、轨道、打开参数、错误堆栈与每 10 秒播放心跳，可一键分享文本日志；播放错误页在开启日志时也提供「分享日志」按钮。
 - 播放页与设置页：播放中进入设置不暂停视频，可边听边调 EQ 与音效。
 
 ## 项目背景与实现说明
@@ -486,3 +487,11 @@ gradle :app:assembleDebug                     # 调试包：app/build/outputs/ap
 - `apksigner verify` v3 签名通过；`aapt2 dump badging` 校验包名 `moe.ouom.nerivideo` / versionCode 21 / versionName 1.3.6 / application-label 音理视频正确。
 - 首页重构：新增 `VideoFolder` 与 `VideoRepository.queryFolders()`（MediaStore `BUCKET_ID` / `BUCKET_DISPLAY_NAME` 分组、文件夹按名称排序）；`HomeScreen` 默认只展示文件夹列表，点击进入文件夹视频列表，支持返回、搜索、列表/网格切换和右下角打开文件 FAB。
 - 本环境无真机/模拟器：实际设备上的 MediaStore 文件夹显示名、文件夹数量与列表/网格切换视觉效果需安装后确认。
+
+## 十六、v1.3.7 验证记录
+
+- `gradle :app:assembleRelease --offline` 编译通过；APK versionCode 22 / versionName 1.3.7；`apksigner verify` v3 签名通过。
+- 新增 `diagnostics/DiagnosticLog.kt`：默认关闭，SharedPreferences 手动开关；日志写入 `filesDir/diagnostics/nerivideo-diag.log`，超过 2MB 自动轮转为 `.old`；通过 `FileProvider` 导出并分享文本文件。
+- 埋点：`VideoPlayerEngine` 记录引擎初始化、open 参数、解码器初始化、视频输入格式、播放状态/暂停恢复、退后台/回前台、外挂字幕、GL/FFmpeg 解封装/软解重试、播放错误与完整堆栈；`PlayerScreen` 记录 `onPlayerError` 详细上下文、轨道变化、视频尺寸变化、每 10 秒心跳；`NeriVideoApp` 记录启动与外部文件打开。
+- 首页设置弹窗新增「诊断日志」开关与「分享诊断日志」入口；播放错误页在开启日志时显示「分享日志」按钮。
+- 本环境无真机/模拟器：实际设备上的日志写入、FileProvider 分享面板与错误页布局需安装后确认。

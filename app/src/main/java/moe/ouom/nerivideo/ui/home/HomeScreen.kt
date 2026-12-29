@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.LruCache
 import android.util.Size
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -90,11 +91,13 @@ import moe.ouom.nerivideo.R
 import moe.ouom.nerivideo.data.VideoFolder
 import moe.ouom.nerivideo.data.VideoItem
 import moe.ouom.nerivideo.data.VideoRepository
+import moe.ouom.nerivideo.diagnostics.DiagnosticLog
 import moe.ouom.nerivideo.effects.EffectsController
 import moe.ouom.nerivideo.ui.components.NeriCard
 import moe.ouom.nerivideo.ui.components.Note
 import moe.ouom.nerivideo.ui.components.SectionIntro
 import moe.ouom.nerivideo.ui.components.SmallActionButton
+import moe.ouom.nerivideo.ui.components.SwitchRow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -121,6 +124,7 @@ fun HomeScreen(
     var loading by remember { mutableStateOf(true) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var showSettingsHub by remember { mutableStateOf(false) }
+    var diagEnabled by remember { mutableStateOf(DiagnosticLog.isEnabled(context)) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permission.value = granted || hasVideoPermission(context)
@@ -436,6 +440,24 @@ fun HomeScreen(
                 ) {
                     showSettingsHub = false
                     onOpenPlaybackSettings()
+                }
+                SwitchRow(
+                    title = "诊断日志",
+                    description = "手动开关，默认关闭。开启后记录播放事件、解码器、轨道与错误堆栈，复现「突然无法播放」后回来分享日志",
+                    checked = diagEnabled,
+                    onCheckedChange = { enabled ->
+                        diagEnabled = enabled
+                        DiagnosticLog.setEnabled(context, enabled)
+                        Toast.makeText(context, if (enabled) "诊断日志已开启" else "诊断日志已关闭", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                SettingsHubRow(
+                    title = "分享诊断日志",
+                    subtitle = if (diagEnabled) "正在记录中 · 导出并分享日志文件" else "未开启记录，将导出已有日志或生成占位说明",
+                ) {
+                    runCatching { DiagnosticLog.share(context) }
+                        .onFailure { Toast.makeText(context, "分享失败：${it.message ?: "无法创建日志文件"}", Toast.LENGTH_SHORT).show() }
                 }
             }
         }

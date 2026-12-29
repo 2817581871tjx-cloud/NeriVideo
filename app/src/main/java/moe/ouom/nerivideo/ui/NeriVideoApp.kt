@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import moe.ouom.nerivideo.data.VideoItem
 import moe.ouom.nerivideo.data.VideoRepository
+import moe.ouom.nerivideo.diagnostics.DiagnosticLog
 import moe.ouom.nerivideo.effects.EffectsController
 import moe.ouom.nerivideo.ui.effects.EffectsSettingsScreen
 import moe.ouom.nerivideo.ui.home.HomeScreen
@@ -68,16 +69,22 @@ fun NeriVideoApp() {
     val pendingUri by IntentRouter.pendingUri.collectAsStateWithLifecycle()
     var resolving by remember { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        DiagnosticLog.log(context, "APP", "应用启动 · ${DiagnosticLog.deviceSummary(context)}")
+    }
+
     // 解析「打开文件」或外部播放请求
     LaunchedEffect(pendingUri) {
         val uri = pendingUri ?: return@LaunchedEffect
         IntentRouter.pendingUri.value = null
         resolving = true
+        DiagnosticLog.log(context, "APP", "收到外部播放请求 uri=$uri")
         val item = withContext(Dispatchers.IO) {
             runCatching { VideoRepository.resolveDocument(context.applicationContext, uri) }.getOrNull()
         }
         resolving = false
         if (item != null) {
+            DiagnosticLog.log(context, "APP", "外部播放文件解析成功 title=${item.title} fileName=${item.fileName} size=${item.sizeBytes} duration=${item.durationMs}")
             RecentStore.add(context, item)
             PlayerSession.settingsOverPlayer.value = false
             PlayerSession.settingsOverHome.value = false
@@ -85,6 +92,7 @@ fun NeriVideoApp() {
             PlayerSession.playbackOverHome.value = false
             PlayerSession.screenState.value = AppScreen.Player(item, listOf(item))
         } else {
+            DiagnosticLog.logError(context, "APP", "无法读取外部播放文件 uri=$uri")
             Toast.makeText(context, "无法读取这个文件", Toast.LENGTH_SHORT).show()
         }
     }
@@ -94,6 +102,7 @@ fun NeriVideoApp() {
             AppScreen.Home -> HomeScreen(
                 controller = controller,
                 onOpenVideo = { item, playlist ->
+                    DiagnosticLog.log(context, "APP", "打开视频 title=${item.title} fileName=${item.fileName} playlist=${playlist.size}")
                     RecentStore.add(context, item)
                     PlayerSession.screenState.value = AppScreen.Player(item, playlist)
                 },
