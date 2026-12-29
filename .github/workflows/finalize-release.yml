@@ -1,0 +1,27 @@
+name: finalize-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/finalize-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify APK
+        run: |
+          curl -fsSL --max-time 600 --retry 3 -o NeriVideo-v1.3.5.apk "https://aka.doubaocdn.com/s/p4CcfiMqrP"
+          echo "c0e3036b5c10a24a76e7b69170a2b019110e827ee286dfca6386465ca8f09b5c  NeriVideo-v1.3.5.apk" | sha256sum -c -
+
+      - name: Upload ASCII-named APK and remove legacy-named copy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.3.5 NeriVideo-v1.3.5.apk --repo "${{ github.repository }}" --clobber
+          gh release delete-asset v1.3.5 "-v1.3.5.apk" --repo "${{ github.repository }}" --yes || true
