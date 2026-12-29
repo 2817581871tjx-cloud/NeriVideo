@@ -18,7 +18,19 @@ jobs:
 
       - name: Sync v1.3.6 source
         run: |
-          curl -fsSL "https://aka.doubaocdn.com/s/d2E9usjz9w" -o /tmp/src.zip
+          fetch() {
+            local url="$1" out="$2"
+            for i in 1 2 3 4 5 6; do
+              echo "download attempt $i: $url"
+              if curl -4 -fsSL --http1.1 --connect-timeout 30 --max-time 900 --retry 3 --retry-all-errors "$url" -o "$out"; then
+                return 0
+              fi
+              wget -4 -q --tries=2 --timeout=60 -O "$out" "$url" && return 0
+              sleep 8
+            done
+            return 1
+          }
+          fetch "https://aka.doubaocdn.com/s/d2E9usjz9w" /tmp/src.zip
           unzip -oq /tmp/src.zip -d .
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
@@ -28,7 +40,19 @@ jobs:
 
       - name: Download and verify APK
         run: |
-          curl -fsSL "https://aka.doubaocdn.com/s/464pILgDWn" -o NeriVideo-v1.3.6.apk
+          fetch() {
+            local url="$1" out="$2"
+            for i in 1 2 3 4 5 6 7 8; do
+              echo "download attempt $i: $url"
+              if curl -4 -fsSL --http1.1 --connect-timeout 30 --max-time 900 --retry 3 --retry-all-errors "$url" -o "$out"; then
+                return 0
+              fi
+              wget -4 -q --tries=2 --timeout=60 -O "$out" "$url" && return 0
+              sleep 10
+            done
+            return 1
+          }
+          fetch "https://aka.doubaocdn.com/s/464pILgDWn" NeriVideo-v1.3.6.apk
           echo "fb1dfb570a9e2b8f7d1d3a7b705a18fcac338a05872f565d94f19784259aa062  NeriVideo-v1.3.6.apk" | sha256sum -c -
 
       - name: Create or update GitHub Release
