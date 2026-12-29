@@ -1,0 +1,20 @@
+                        -H/home/user/Doubao/chats/38461653468702466/NeriVideo/app/src/main/cpp
+-DCMAKE_SYSTEM_NAME=Android
+-DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+-DCMAKE_SYSTEM_VERSION=28
+-DANDROID_PLATFORM=android-28
+-DANDROID_ABI=arm64-v8a
+-DCMAKE_ANDROID_ARCH_ABI=arm64-v8a
+-DANDROID_NDK=/home/user/tools/sdk/ndk/27.0.12077973
+-DCMAKE_ANDROID_NDK=/home/user/tools/sdk/ndk/27.0.12077973
+-DCMAKE_TOOLCHAIN_FILE=/home/user/tools/sdk/ndk/27.0.12077973/build/cmake/android.toolchain.cmake
+-DCMAKE_MAKE_PROGRAM=/usr/bin/ninja
+-DCMAKE_CXX_FLAGS=-fexceptions -frtti -O2
+-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=/home/user/Doubao/chats/38461653468702466/NeriVideo/app/build/intermediates/cxx/RelWithDebInfo/4e161r1s/obj/arm64-v8a
+-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=/home/user/Doubao/chats/38461653468702466/NeriVideo/app/build/intermediates/cxx/RelWithDebInfo/4e161r1s/obj/arm64-v8a
+-DCMAKE_BUILD_TYPE=RelWithDebInfo
+-B/home/user/Doubao/chats/38461653468702466/NeriVideo/app/.cxx/RelWithDebInfo/4e161r1s/arm64-v8a
+-GNinja
+-DANDROID_STL=c++_static
+                        Build command args: []
+                        Version: 2

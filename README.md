@@ -20,7 +20,7 @@
 
 - **包名**：`moe.ouom.nerivideo`（与 NeriPlayer 的 `moe.ouom.neriplayer` 不同，可同机共存）
 - **应用名**：音理视频 / NeriVideo
-- **当前版本**：1.3.7（versionCode 22）
+- **当前版本**：1.3.8（versionCode 23）
 - **系统要求**：Android 9+（minSdk 28），ABI：`arm64-v8a` + `armeabi-v7a`
 - **最新安装包**：[GitHub Releases](https://github.com/2817581871tjx-cloud/NeriVideo/releases/latest)
 - **开源协议**：[GPL-3.0](LICENSE)
@@ -71,6 +71,7 @@
 - Jetpack Compose + Material 3 深色主题（深色中性底 + 淡紫主色，延续 NeriPlayer 视觉风格），中文界面。
 - 首页：按文件夹展示本地视频（MediaStore bucket，文件夹名 + 视频数量），点击文件夹后再展示其中视频；支持搜索文件夹/视频、列表/网格视图切换、文件夹内搜索、右下角播放按钮直接打开文件、目录授权、统一「设置」入口（音效与倍速、播放字幕与性能、诊断日志、其他）。
 - 诊断日志（v1.3.7）：设置中手动开关，默认关闭；开启后记录播放状态、解码器、轨道、打开参数、错误堆栈与每 10 秒播放心跳，可一键分享文本日志；播放错误页在开启日志时也提供「分享日志」按钮。
+- 续播与 HDR 自动恢复（v1.3.8）：MKV/Dolby Vision 续播定位报 `No valid varint length mask found` 时自动回退 10 秒重试，仍失败则清空失效续播进度并改用系统解封装从头播放；HDR/Dolby Vision 片源自动跳过 NextLib 不支持的 FFmpeg 解封装，改走系统解封装 + FFmpeg 软解兜底，避免自动降级链反复撞同一错误。
 - 播放页与设置页：播放中进入设置不暂停视频，可边听边调 EQ 与音效。
 
 ## 项目背景与实现说明
@@ -495,3 +496,14 @@ gradle :app:assembleDebug                     # 调试包：app/build/outputs/ap
 - 埋点：`VideoPlayerEngine` 记录引擎初始化、open 参数、解码器初始化、视频输入格式、播放状态/暂停恢复、退后台/回前台、外挂字幕、GL/FFmpeg 解封装/软解重试、播放错误与完整堆栈；`PlayerScreen` 记录 `onPlayerError` 详细上下文、轨道变化、视频尺寸变化、每 10 秒心跳；`NeriVideoApp` 记录启动与外部文件打开。
 - 首页设置弹窗新增「诊断日志」开关与「分享诊断日志」入口；播放错误页在开启日志时显示「分享日志」按钮。
 - 本环境无真机/模拟器：实际设备上的日志写入、FileProvider 分享面板与错误页布局需安装后确认。
+
+
+## 十七、v1.3.8 验证记录
+
+- `gradle :app:assembleRelease --offline` 编译通过；APK versionCode 23 / versionName 1.3.8；`apksigner verify` v3 签名通过。
+- 根据 v1.3.7 实测日志修复 HDR/Dolby Vision MKV 续播报错（`MatroskaExtractor`: `No valid varint length mask found`）：
+  - Media3 解封装在非零续播位置发生 IO/varint 错误时，先回退 10 秒重试一次；仍失败则清除该视频的续播进度并从头以系统解封装重开。
+  - 自动降级链识别 HDR/Dolby Vision（`currentVideoHdrKind().isHdr`），不再对 HDR 片源尝试 NextLib FFmpeg 解封装（其明确拒绝 `HDR metadata is not supported by FFmpeg extraction; use HW`）。
+  - 若因其他路径仍触发 FFmpeg 解封装的 HDR 拒绝错误，自动切回系统解封装 + FFmpeg 软解，不再把 FFmpeg 软解与 FFmpeg 解封装绑死重试。
+  - 错误页「重试」改为恢复自动解码模式、清空续播进度并从头打开，避免用户手动重试再次进入 FFmpeg 解封装 + HDR 的死路。
+- 本环境无真机/模拟器：需安装后用同一部 `2025.2160p...DV.HDR...mkv` 验证续播恢复与从头播放是否成功。

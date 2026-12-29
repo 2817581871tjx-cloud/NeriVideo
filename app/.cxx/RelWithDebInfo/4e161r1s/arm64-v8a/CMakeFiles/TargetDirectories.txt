@@ -1,0 +1,3 @@
+/home/user/Doubao/chats/38461653468702466/NeriVideo/app/.cxx/RelWithDebInfo/4e161r1s/arm64-v8a/CMakeFiles/neri_dsp.dir
+/home/user/Doubao/chats/38461653468702466/NeriVideo/app/.cxx/RelWithDebInfo/4e161r1s/arm64-v8a/CMakeFiles/edit_cache.dir
+/home/user/Doubao/chats/38461653468702466/NeriVideo/app/.cxx/RelWithDebInfo/4e161r1s/arm64-v8a/CMakeFiles/rebuild_cache.dir

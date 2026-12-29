@@ -211,6 +211,8 @@ fun PlayerScreen(
     var toastText by remember { mutableStateOf<String?>(null) }
     var fatalError by remember { mutableStateOf<String?>(null) }
     var retryStage by remember { mutableIntStateOf(0) } // 0 未重试 1 已切 FFmpeg 解封装 2 已切 FFmpeg 软解
+    var retrySeekOffsetTried by remember { mutableStateOf(false) }
+    var retryFromStartTried by remember { mutableStateOf(false) }
     var scaleMode by remember { mutableStateOf(VideoScaleMode.FIT) }
     var panel by remember { mutableStateOf<PlayerPanel?>(null) }
     var showSpeedSheet by remember { mutableStateOf(false) }
@@ -371,6 +373,8 @@ fun PlayerScreen(
     LaunchedEffect(item.uri) {
         fatalError = null
         retryStage = 0
+        retrySeekOffsetTried = false
+        retryFromStartTried = false
         glFallbackTried = false
         lastFrameRate[0] = 0f
         val s = playbackStore.settings.value
@@ -562,17 +566,84 @@ fun PlayerScreen(
                     showToast("OpenGL 色彩管线不可用，已回退硬解直通输出")
                     return
                 }
+                // MKV 续播定位失败（Media3 MatroskaExtractor: No valid varint length mask found）：
+                // 清掉失效的续播进度，改用系统(Media3)解封装从头以当前位置重开，避免直接判死
+                val failedPosition = runCatching { player.currentPosition }.getOrDefault(0L)
+                val isSeekResumeFailure = !engine.useFfmpegExtractor && failedPosition > 0L && (
+                    error.errorCodeName.contains("IO_", ignoreCase = true) ||
+                        detail.contains("No valid varint length mask", ignoreCase = true) ||
+                        detail.contains("varint", ignoreCase = true)
+                    )
+                if (isSeekResumeFailure && failedPosition > 15_000L && !retrySeekOffsetTried) {
+                    retrySeekOffsetTried = true
+                    val adjustedPosition = (failedPosition - 10_000L).coerceAtLeast(0L)
+                    DiagnosticLog.log(
+                        context,
+                        "RETRY",
+                        "续播位置 $failedPosition 定位失败（${error.errorCodeName}: ${detail.trim()}），回退 10 秒到 $adjustedPosition 重试",
+                    )
+                    engine.open(
+                        item = item,
+                        startPositionMs = adjustedPosition,
+                        playWhenReady = true,
+                        forceFfmpegExtractor = false,
+                        useGlPipeline = engine.glPipelineActive,
+                    )
+                    showToast("续播定位失败，已回退 10 秒重试")
+                    return
+                }
+                if (isSeekResumeFailure && !retryFromStartTried) {
+                    retryFromStartTried = true
+                    retryStage = 0
+                    DiagnosticLog.log(
+                        context,
+                        "RETRY",
+                        "续播位置 $failedPosition 定位失败（${error.errorCodeName}: ${detail.trim()}），清空续播进度并改用系统解封装从头播放",
+                    )
+                    runCatching { PlaybackHistoryStore.clearProgress(context, item.uri) }
+                    engine.open(
+                        item = item,
+                        startPositionMs = 0L,
+                        playWhenReady = true,
+                        forceFfmpegExtractor = false,
+                        useGlPipeline = engine.glPipelineActive,
+                    )
+                    showToast("上次进度定位失败，已从头开始播放")
+                    return
+                }
+                // FFmpeg 解封装不支持 HDR/Dolby Vision 元数据：切回系统解封装 + FFmpeg 软解，避免反复撞同一错误
+                val ffmpegExtractorRejectsHdr = engine.useFfmpegExtractor &&
+                    (detail.contains("HDR metadata is not supported", ignoreCase = true) ||
+                        error.message.orEmpty().contains("HDR metadata", ignoreCase = true))
+                if (ffmpegExtractorRejectsHdr) {
+                    DiagnosticLog.log(context, "RETRY", "FFmpeg 解封装不支持当前 HDR 片源，切换回系统解封装 + FFmpeg 软解")
+                    if (retryStage < 2) {
+                        retryStage = 2
+                        engine.setVideoDecoderMode(VideoDecoderMode.FFMPEG)
+                        engine.setAudioDecoderMode(VideoDecoderMode.FFMPEG)
+                        engine.switchExtractor(false)
+                        showToast("FFmpeg 解封装不支持 HDR，已切回系统解封装 + FFmpeg 软解")
+                        return
+                    }
+                }
                 // 与 NextPlayer 的自动兜底一致：系统解封装失败 -> FFmpeg 解封装 -> FFmpeg 软解 -> 报错
-                if (retryStage < 1 && !engine.useFfmpegExtractor && engine.retryWithFfmpegExtractor()) {
+                // HDR/Dolby Vision 片源跳过 FFmpeg 解封装（nextlib 明确拒绝 HDR 元数据），直接进入 FFmpeg 软解尝试
+                val currentIsHdr = runCatching { engine.currentVideoHdrKind()?.isHdr == true }.getOrDefault(false)
+                if (retryStage < 1 && !engine.useFfmpegExtractor && !currentIsHdr && engine.retryWithFfmpegExtractor()) {
                     retryStage = 1
                     showToast(context.getString(R.string.player_decoder_retry_ffmpeg))
                     return
                 }
                 if (retryStage < 2) {
+                    DiagnosticLog.log(context, "RETRY", "自动降级到 FFmpeg 软解 currentIsHdr=$currentIsHdr extractor=${if (engine.useFfmpegExtractor) "FFmpeg" else "Media3"}")
                     retryStage = 2
                     engine.setVideoDecoderMode(VideoDecoderMode.FFMPEG)
                     engine.setAudioDecoderMode(VideoDecoderMode.FFMPEG)
-                    engine.restartWithVideoDecoder(VideoDecoderMode.FFMPEG)
+                    if (engine.useFfmpegExtractor && currentIsHdr) {
+                        engine.switchExtractor(false)
+                    } else {
+                        engine.restartWithVideoDecoder(VideoDecoderMode.FFMPEG)
+                    }
                     showToast(context.getString(R.string.player_decoder_retry_decoder))
                     return
                 }
@@ -1213,12 +1284,21 @@ fun PlayerScreen(
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PillButton(text = stringResource(R.string.player_retry)) {
-                            DiagnosticLog.log(context, "UI_RETRY", "用户点击错误页重试：强制 FFmpeg 解封装 + FFmpeg 软解")
+                            DiagnosticLog.log(context, "UI_RETRY", "用户点击错误页重试：恢复默认解码模式并从头重新打开")
                             fatalError = null
                             retryStage = 0
-                            engine.setVideoDecoderMode(VideoDecoderMode.FFMPEG)
-                            engine.setAudioDecoderMode(VideoDecoderMode.FFMPEG)
-                            engine.open(item, forceFfmpegExtractor = true)
+                            retrySeekOffsetTried = true
+                            retryFromStartTried = true
+                            engine.setVideoDecoderMode(VideoDecoderMode.AUTO)
+                            engine.setAudioDecoderMode(VideoDecoderMode.AUTO)
+                            runCatching { PlaybackHistoryStore.clearProgress(context, item.uri) }
+                            engine.open(
+                                item = item,
+                                startPositionMs = 0L,
+                                playWhenReady = true,
+                                forceFfmpegExtractor = null,
+                                useGlPipeline = playbackStore.settings.value.hdrToneMapping,
+                            )
                         }
                         if (DiagnosticLog.isEnabled(context)) {
                             PillButton(text = "分享日志") {
