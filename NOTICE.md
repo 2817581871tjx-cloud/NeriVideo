@@ -1,6 +1,22 @@
-# 第三方组件与致谢
+# 第三方组件与开源致谢
 
-NeriVideo（音理视频）基于以下开源项目构建，感谢原作者与社区：
+## 一、NeriPlayer 开源标注（重要）
+
+**NeriVideo（音理视频）的音效与倍速系统基于 cwuom 的开源项目 NeriPlayer（音理音理！）构建，在此明确标注并致谢。**
+
+- **来源项目**：NeriPlayer（音理音理！）
+- **原作者**：cwuom
+- **项目地址**：https://github.com/cwuom/NeriPlayer
+- **许可证**：GNU General Public License v3.0（GPL-3.0）
+- **本项目复用内容**：原生 104 参数 C++ DSP 音效引擎（`lib_neri.so`）、音效参数模型与内置预设、JNI 桥、`AudioEffectsAudioSink` 音频 Sink、倍速/变调处理逻辑、EQ 曲线交互与部分 Compose 视觉风格。
+- **对应源码位置**：
+  - `app/src/main/cpp/dsp/`（NeriPlayer 原生 C++ DSP 引擎）
+  - `app/src/main/java/moe/ouom/neriplayer/`（NeriPlayer 派生 Java/Kotlin 代码）
+  - `app/src/main/java/moe/ouom/nerivideo/effects/`（接入视频播放器的音效封装）
+- **修改说明**：本项目在 NeriPlayer 音效与倍速模块外接入了 AndroidX Media3 视频播放管线，并新增多声道下混 2.0、音画延迟、HDR 色彩校准、PGS/Sup 字幕、视频信息浮层等视频播放能力；修改后的 NeriPlayer 衍生代码同样按 GPL-3.0 分发。
+- **声明**：本项目与 NeriPlayer 原作者无隶属关系，仅为基于其开源代码的独立第三方衍生项目。再分发或修改后发布时，请保留本标注、完整源代码及 GPL-3.0 许可证。
+
+## 二、全部第三方组件
 
 | 组件 | 作者 / 仓库 | 许可 | 使用方式 |
 | --- | --- | --- | --- |

@@ -1,6 +1,22 @@
 # 音理视频（NeriVideo）
 
-一款面向本地高规格影音播放的 Android 视频播放器：基于 **AndroidX Media3 (ExoPlayer) + NextLib**（硬件解码 / FFmpeg 软解自动切换），完整移植了 [NeriPlayer](https://github.com/cwuom/NeriPlayer) 的原生 C++ DSP 音效与倍速/变调引擎，支持 HDR/Dolby Vision 处理、外挂特效字幕（含 300MB 级 PGS/Sup）、手势与性能功耗平衡。
+> ## 📌 开源来源明确标注
+>
+> **本项目的音效与倍速核心直接基于开源项目 [NeriPlayer（音理音理！）](https://github.com/cwuom/NeriPlayer) 构建，特此明确标注并致谢。**
+>
+> | 项目 | 说明 |
+> | --- | --- |
+> | 来源项目 | **NeriPlayer（音理音理！）** |
+> | 原作者 / 仓库 | **cwuom** · https://github.com/cwuom/NeriPlayer |
+> | 许可证 | **GPL-3.0** |
+> | 本项目复用内容 | NeriPlayer 原生 104 参数 C++ DSP 音效引擎（`lib_neri.so`）、音效参数模型与 30 个预设、JNI 桥、`AudioEffectsAudioSink` 音频 Sink、倍速/变调逻辑、EQ 曲线交互与部分 Compose 视觉风格 |
+> | 对应源码位置 | `app/src/main/cpp/dsp/`、`app/src/main/java/moe/ouom/neriplayer/` 及 `moe/ouom/nerivideo/effects/` 下的 NeriPlayer 派生代码 |
+> | 本项目改动 | 将 NeriPlayer 的 DSP 音效/倍速管线接入 AndroidX Media3 视频播放器，并新增多声道下混、HDR 校准、PGS/Sup 字幕、视频信息浮层等视频播放能力；修改后的衍生代码同样按 **GPL-3.0** 分发 |
+> | 完整声明 | 见 [NOTICE.md](NOTICE.md) 与 [LICENSE](LICENSE) |
+>
+> 本项目为独立第三方项目，与 NeriPlayer 原作者无隶属关系；再次分发或修改发布时请保留上述标注、NOTICE 与 GPL-3.0 许可证。
+
+一款面向本地高规格影音播放的 Android 视频播放器：音效系统完整移植自 **NeriPlayer**（原生 C++ DSP 音效与倍速/变调引擎），视频播放基于 **AndroidX Media3 (ExoPlayer) + NextLib**（硬件解码 / FFmpeg 软解自动切换），支持 HDR/Dolby Vision 处理、外挂特效字幕（含 300MB 级 PGS/Sup）、手势与性能功耗平衡。
 
 - **包名**：`moe.ouom.nerivideo`（与 NeriPlayer 的 `moe.ouom.neriplayer` 不同，可同机共存）
 - **应用名**：音理视频 / NeriVideo
