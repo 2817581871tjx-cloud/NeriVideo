@@ -1,0 +1,53 @@
+name: bootstrap-publish
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/bootstrap-publish.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download and verify source archive
+        run: |
+          curl -fsSL --retry 3 -o /tmp/NeriVideo-src.zip "https://aka.doubaocdn.com/s/GUBmrI3Y2w"
+          echo "4f356c763b6f0243ab5cc049ebab00f61cc2691ce07f851ed4fdda2b036449d1  /tmp/NeriVideo-src.zip" | sha256sum -c -
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q /tmp/NeriVideo-src.zip -d /tmp/src
+
+      - name: Import source into repository
+        run: |
+          cp -a /tmp/src/. .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Import NeriVideo v1.3.5 open-source source [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Download and verify APK
+        run: |
+          curl -fsSL --retry 3 -o "音理视频-v1.3.5.apk" "https://aka.doubaocdn.com/s/p4CcfiMqrP"
+          echo "c0e3036b5c10a24a76e7b69170a2b019110e827ee286dfca6386465ca8f09b5c  音理视频-v1.3.5.apk" | sha256sum -c -
+
+      - name: Create GitHub Release v1.3.5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.3.5 "音理视频-v1.3.5.apk" \
+            --repo "${{ github.repository }}" \
+            --target main \
+            --title "音理视频 v1.3.5" \
+            --notes-file RELEASE_NOTES_v1.3.5.md
