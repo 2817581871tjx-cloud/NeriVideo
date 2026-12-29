@@ -28,7 +28,7 @@
 
 ## 安装包信息
 
-- 文件：`NeriVideo-v1.3.5.apk`
+- 文件：`音理视频-v1.3.5.apk`
 - 版本：versionCode 20 / versionName 1.3.5
 - 大小：约 62 MB
 - 架构：`arm64-v8a` + `armeabi-v7a`

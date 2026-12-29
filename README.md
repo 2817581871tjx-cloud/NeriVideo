@@ -20,7 +20,7 @@
 
 - **包名**：`moe.ouom.nerivideo`（与 NeriPlayer 的 `moe.ouom.neriplayer` 不同，可同机共存）
 - **应用名**：音理视频 / NeriVideo
-- **当前版本**：1.3.5（versionCode 20）
+- **当前版本**：1.3.6（versionCode 21）
 - **系统要求**：Android 9+（minSdk 28），ABI：`arm64-v8a` + `armeabi-v7a`
 - **最新安装包**：[GitHub Releases](https://github.com/2817581871tjx-cloud/NeriVideo/releases/latest)
 - **开源协议**：[GPL-3.0](LICENSE)
@@ -69,7 +69,7 @@
 ### 7. 界面
 
 - Jetpack Compose + Material 3 深色主题（深色中性底 + 淡紫主色，延续 NeriPlayer 视觉风格），中文界面。
-- 首页：视频列表、搜索、最近添加、目录授权/打开文件、统一「设置」入口（音效与倍速、播放字幕与性能、其他）。
+- 首页：按文件夹展示本地视频（MediaStore bucket，文件夹名 + 视频数量），点击文件夹后再展示其中视频；支持搜索文件夹/视频、列表/网格视图切换、文件夹内搜索、右下角播放按钮直接打开文件、目录授权、统一「设置」入口（音效与倍速、播放字幕与性能、其他）。
 - 播放页与设置页：播放中进入设置不暂停视频，可边听边调 EQ 与音效。
 
 ## 项目背景与实现说明
@@ -161,7 +161,7 @@
 
 ### 3. 界面与交互
 
-- **首页**：本地视频库（MediaStore，按时间倒序，缩略图 + 时长 + 分辨率 + 大小 + 封装），搜索；「最近播放」持久化记录；「打开文件」走系统文件选择器（SAF，也支持外部「用其他应用打开」的 `ACTION_VIEW`）；顶部音效状态条一键进设置；运行时申请 `READ_MEDIA_VIDEO` / `READ_EXTERNAL_STORAGE`。
+- **首页**：按文件夹展示本地视频（MediaStore `BUCKET_ID` / `BUCKET_DISPLAY_NAME` 聚合，文件夹名 + 视频数量，按名称排序），不直接铺视频列表；点击文件夹进入视频列表，支持文件夹/视频搜索、列表/网格视图切换、文件夹内搜索、返回文件夹；持久化「最近播放」记录；「打开文件」走系统文件选择器（SAF，也支持外部「用其他应用打开」的 `ACTION_VIEW`）；右下角播放 FAB 直接选择本地视频；统一设置齿轮入口（音效与倍速、播放字幕与性能、打开文件）；运行时申请 `READ_MEDIA_VIDEO` / `READ_EXTERNAL_STORAGE`。
 - **播放页**：全屏沉浸（自动隐藏系统栏）、自绘控制层（顶栏标题/旋转/锁屏、中央 −10s / 播放暂停 / +10s、进度条拖动、底部横向滚动功能条：上一集/下一集/倍速/音效/字幕/音轨/解码/画面比例/播放列表）。
 - **手势**：单击显隐控制层、双击播放/暂停、左右滑动快进快退（带目标时间与偏移预览）。
 - **画面比例**：适应屏幕 / 拉伸铺满 / 裁剪铺满 / 16:9 / 4:3。
@@ -479,3 +479,10 @@ gradle :app:assembleDebug                     # 调试包：app/build/outputs/ap
 - `apksigner verify` v3 签名通过；`aapt2 dump badging` 校验包名/版本正确。
 - 静态核对：`MediaInfoProbe` 使用 `MediaExtractor.setDataSource(context, uri, null)`，与项目已有 `HdrProbe` 同一路径；音频采样估算读取约 2–3 秒压缩样本，E-AC3 单帧 32ms 约需 64–90 帧、不到 100KB，后台线程执行；帧率动态估算环形缓冲 48 帧，送显 PTS 间隔异常（跳转/暂停/重播）时自动清零。
 - 本环境无真机/模拟器：需安装后确认该 MKV 的帧率（应显示 24.000 或动态估算 24.0x）与音频码率（DDP5.1 约 768 kb/s）显示正常。
+
+## 十五、v1.3.6 验证记录
+
+- `gradle :app:assembleRelease --offline` 编译通过；APK versionCode 21 / versionName 1.3.6。
+- `apksigner verify` v3 签名通过；`aapt2 dump badging` 校验包名 `moe.ouom.nerivideo` / versionCode 21 / versionName 1.3.6 / application-label 音理视频正确。
+- 首页重构：新增 `VideoFolder` 与 `VideoRepository.queryFolders()`（MediaStore `BUCKET_ID` / `BUCKET_DISPLAY_NAME` 分组、文件夹按名称排序）；`HomeScreen` 默认只展示文件夹列表，点击进入文件夹视频列表，支持返回、搜索、列表/网格切换和右下角打开文件 FAB。
+- 本环境无真机/模拟器：实际设备上的 MediaStore 文件夹显示名、文件夹数量与列表/网格切换视觉效果需安装后确认。

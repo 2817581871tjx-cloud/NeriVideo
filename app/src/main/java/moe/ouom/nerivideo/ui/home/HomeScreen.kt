@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.LruCache
 import android.util.Size
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -30,20 +31,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -68,8 +76,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,6 +87,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import moe.ouom.neriplayer.data.model.playback.effects.profileFor
 import moe.ouom.nerivideo.R
+import moe.ouom.nerivideo.data.VideoFolder
 import moe.ouom.nerivideo.data.VideoItem
 import moe.ouom.nerivideo.data.VideoRepository
 import moe.ouom.nerivideo.effects.EffectsController
@@ -87,7 +98,7 @@ import moe.ouom.nerivideo.ui.components.SmallActionButton
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 首页：本地视频库（MediaStore）+ 最近播放 + 打开文件 + 权限引导 */
+/** 首页：按文件夹展示本地视频库（MediaStore bucket），点进文件夹后再选视频 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -103,10 +114,12 @@ fun HomeScreen(
     val profile = remember(route, settings) { settings.profileFor(route) }
     val permission = remember { mutableStateOf(hasVideoPermission(context)) }
     var query by rememberSaveable { mutableStateOf("") }
-    var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var gridMode by rememberSaveable { mutableStateOf(false) }
+    var folders by remember { mutableStateOf<List<VideoFolder>>(emptyList()) }
+    var selectedFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var refreshTick by remember { mutableIntStateOf(0) }
-    var recent by remember { mutableStateOf(RecentStore.load(context)) }
     var showSettingsHub by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -130,13 +143,12 @@ fun HomeScreen(
         }
     }
 
-    // 回到前台（例如授权后返回、或从播放器返回）时刷新列表与最近记录
+    // 回到前台（例如授权后返回、或从播放器返回）时刷新文件夹与视频列表
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permission.value = hasVideoPermission(context)
-                recent = RecentStore.load(context)
                 refreshTick++
             }
         }
@@ -146,156 +158,240 @@ fun HomeScreen(
 
     LaunchedEffect(refreshTick, permission.value) {
         loading = true
-        videos = withContext(Dispatchers.IO) {
-            if (hasVideoPermission(context)) VideoRepository.queryVideos(context) else emptyList()
+        folders = withContext(Dispatchers.IO) {
+            if (hasVideoPermission(context)) VideoRepository.queryFolders(context) else emptyList()
         }
         loading = false
     }
 
-    val filtered = remember(videos, query) {
-        if (query.isBlank()) videos else videos.filter {
-            it.title.contains(query.trim(), ignoreCase = true) || it.fileName.contains(query.trim(), ignoreCase = true)
+    val selectedFolder = selectedFolderId?.let { id -> folders.firstOrNull { it.bucketId == id } }
+    val trimmedQuery = query.trim()
+    val filteredFolders = remember(folders, trimmedQuery) {
+        if (trimmedQuery.isBlank()) folders
+        else folders.filter { folder ->
+            folder.name.contains(trimmedQuery, ignoreCase = true) ||
+                folder.videos.any { it.title.contains(trimmedQuery, ignoreCase = true) || it.fileName.contains(trimmedQuery, ignoreCase = true) }
         }
     }
+    val folderVideos = remember(selectedFolder, trimmedQuery) {
+        val all = selectedFolder?.videos.orEmpty()
+        if (trimmedQuery.isBlank()) all
+        else all.filter { it.title.contains(trimmedQuery, ignoreCase = true) || it.fileName.contains(trimmedQuery, ignoreCase = true) }
+    }
 
-    Column(
+    BackHandler(enabled = selectedFolder != null) {
+        selectedFolderId = null
+        query = ""
+        showSearch = false
+    }
+
+    val launchDocumentPicker = {
+        runCatching { documentLauncher.launch(arrayOf("video/*", "application/octet-stream")) }
+        Unit
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
-        // 标题行
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = stringResource(R.string.home_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // v1.3.0：打开文件 / 音效与倍速 / 播放设置统一收进一个「设置」入口
-            IconButton(onClick = { showSettingsHub = true }) {
-                Icon(Icons.Filled.Settings, contentDescription = "设置", tint = MaterialTheme.colorScheme.onSurface)
-            }
-        }
-
-        // 音效状态条
-        NeriCard {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (profile.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
-                )
-                Spacer(Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 顶部标题栏：文件夹 / 返回文件夹名 + 搜索、视图切换、设置
+            if (selectedFolder == null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = if (profile.enabled) stringResource(R.string.home_effect_on) else stringResource(R.string.home_effect_off),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = stringResource(R.string.home_folders_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = stringResource(R.string.settings_audio_effects_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        // 搜索
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            placeholder = { Text(stringResource(R.string.home_search_hint)) },
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-
-        if (!permission.value && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            NeriCard {
-                SectionIntro(
-                    title = stringResource(R.string.home_permission_title),
-                    description = stringResource(R.string.home_permission_desc),
-                )
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
-                    SmallActionButton(text = stringResource(R.string.home_permission_grant), onClick = {
-                        permissionLauncher.launch(videoPermission())
-                    })
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 28.dp),
-        ) {
-            if (recent.isNotEmpty()) {
-                item(key = "recent_title") {
-                    Text(
-                        text = stringResource(R.string.home_recent),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                    )
-                }
-                items(recent, key = { "recent_${it.uri}" }) { item ->
-                    VideoRow(item = item, onClick = { onOpenVideo(item, recent) })
-                }
-                item(key = "all_title") {
-                    Text(
-                        text = stringResource(R.string.home_video_count, videos.size),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 6.dp),
-                    )
-                }
-            }
-            when {
-                loading && videos.isEmpty() && permission.value -> item(key = "loading") {
-                    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    IconButton(onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) query = ""
+                    }) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.home_search_hint), tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    IconButton(onClick = { gridMode = !gridMode }) {
+                        Icon(
+                            imageVector = if (gridMode) Icons.Filled.ViewList else Icons.Filled.GridView,
+                            contentDescription = stringResource(if (gridMode) R.string.home_view_list else R.string.home_view_grid),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    IconButton(onClick = { showSettingsHub = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "设置", tint = MaterialTheme.colorScheme.onSurface)
                     }
                 }
-                filtered.isEmpty() -> item(key = "empty") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 36.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = {
+                        selectedFolderId = null
+                        query = ""
+                        showSearch = false
+                    }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.home_back), tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    Column(modifier = Modifier.weight(1f).padding(start = 2.dp)) {
                         Text(
-                            text = stringResource(R.string.home_empty_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = selectedFolder.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Note(stringResource(R.string.home_empty_desc))
-                        Spacer(Modifier.height(10.dp))
-                        SmallActionButton(text = stringResource(R.string.home_open_file), onClick = {
-                            runCatching { documentLauncher.launch(arrayOf("video/*", "application/octet-stream")) }
+                        Text(
+                            text = stringResource(R.string.home_folder_count, selectedFolder.count),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) query = ""
+                    }) {
+                        Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.home_search_hint), tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    IconButton(onClick = { showSettingsHub = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "设置", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+
+            // 搜索框（点击顶部搜索图标后展开）
+            if (showSearch) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "清除")
+                            }
+                        }
+                    } else null,
+                    placeholder = {
+                        Text(stringResource(if (selectedFolder == null) R.string.home_search_folder_hint else R.string.home_search_video_hint))
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+
+            if (!permission.value && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                NeriCard {
+                    SectionIntro(
+                        title = stringResource(R.string.home_permission_title),
+                        description = stringResource(R.string.home_permission_desc),
+                    )
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.End) {
+                        SmallActionButton(text = stringResource(R.string.home_permission_grant), onClick = {
+                            permissionLauncher.launch(videoPermission())
                         })
                     }
                 }
-                else -> items(filtered, key = { it.uri.toString() }) { item ->
-                    VideoRow(item = item, onClick = { onOpenVideo(item, filtered) })
+            }
+
+            when {
+                loading && folders.isEmpty() && permission.value -> {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+
+                selectedFolder == null -> {
+                    if (filteredFolders.isEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 32.dp, vertical = 36.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.home_folder_empty_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Note(stringResource(R.string.home_folder_empty_desc))
+                            Spacer(Modifier.height(10.dp))
+                            SmallActionButton(text = stringResource(R.string.home_open_file), onClick = launchDocumentPicker)
+                        }
+                    } else if (gridMode) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(count = filteredFolders.size, key = { filteredFolders[it].bucketId }) { index ->
+                                FolderGridCard(folder = filteredFolders[index]) {
+                                    selectedFolderId = filteredFolders[index].bucketId
+                                    query = ""
+                                    showSearch = false
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 6.dp, bottom = 96.dp),
+                        ) {
+                            items(count = filteredFolders.size, key = { filteredFolders[it].bucketId }) { index ->
+                                val folder = filteredFolders[index]
+                                FolderRow(folder = folder) {
+                                    selectedFolderId = folder.bucketId
+                                    query = ""
+                                    showSearch = false
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    if (folderVideos.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Note(stringResource(R.string.home_folder_no_match))
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 96.dp),
+                        ) {
+                            items(count = folderVideos.size, key = { folderVideos[it].uri.toString() }) { index ->
+                                val item = folderVideos[index]
+                                VideoRow(item = item, onClick = { onOpenVideo(item, folderVideos) })
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        // 右下角播放按钮：直接选择本地视频文件播放
+        FloatingActionButton(
+            onClick = launchDocumentPicker,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 20.dp, bottom = 20.dp),
+            shape = CircleShape,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = stringResource(R.string.home_open_file_desc))
         }
     }
 
@@ -325,7 +421,7 @@ fun HomeScreen(
                     subtitle = "选择本地视频文件播放",
                 ) {
                     showSettingsHub = false
-                    runCatching { documentLauncher.launch(arrayOf("video/*", "application/octet-stream")) }
+                    launchDocumentPicker()
                 }
                 SettingsHubRow(
                     title = "音效与倍速",
@@ -343,6 +439,75 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FolderRow(folder: VideoFolder, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Folder,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(58.dp),
+        )
+        Spacer(Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = folder.name,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, lineHeight = 26.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.home_folder_count, folder.count),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderGridCard(folder: VideoFolder, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Folder,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.size(62.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = folder.name,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = stringResource(R.string.home_folder_count, folder.count),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

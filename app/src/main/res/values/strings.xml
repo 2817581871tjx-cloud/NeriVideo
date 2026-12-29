@@ -22,6 +22,17 @@
     <string name="home_search_hint">搜索视频名称</string>
     <string name="home_effect_on">音效已开启</string>
     <string name="home_effect_off">音效未开启</string>
+    <string name="home_folders_title">文件夹</string>
+    <string name="home_folder_count">%1$d 个视频</string>
+    <string name="home_folder_empty_title">还没有找到视频文件夹</string>
+    <string name="home_folder_empty_desc">把视频放进手机存储，或点右下角按钮直接选择视频播放。</string>
+    <string name="home_folder_no_match">这个文件夹里没有匹配的视频</string>
+    <string name="home_search_folder_hint">搜索文件夹或视频名称</string>
+    <string name="home_search_video_hint">搜索文件夹内视频</string>
+    <string name="home_view_list">切换为列表视图</string>
+    <string name="home_view_grid">切换为网格视图</string>
+    <string name="home_back">返回文件夹</string>
+    <string name="home_open_file_desc">打开本地视频文件</string>
 
     <!-- 播放页 -->
     <string name="player_speed">倍速</string>

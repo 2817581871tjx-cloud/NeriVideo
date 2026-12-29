@@ -7,7 +7,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 
-/** 本地视频库：MediaStore 扫描 + SAF / Intent 传入的单个文件解析 */
+/** 本地视频库：MediaStore 扫描（按文件夹聚合）+ SAF / Intent 传入的单个文件解析 */
 object VideoRepository {
 
     private val projections = arrayOf(
@@ -19,10 +19,14 @@ object VideoRepository {
         MediaStore.Video.Media.WIDTH,
         MediaStore.Video.Media.HEIGHT,
         MediaStore.Video.Media.MIME_TYPE,
+        MediaStore.Video.Media.BUCKET_ID,
+        MediaStore.Video.Media.BUCKET_DISPLAY_NAME,
     )
 
-    fun queryVideos(context: Context): List<VideoItem> {
-        val result = ArrayList<VideoItem>()
+    private data class Entry(val item: VideoItem, val bucketId: String, val bucketName: String)
+
+    private fun queryEntries(context: Context): List<Entry> {
+        val result = ArrayList<Entry>()
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         runCatching {
             context.contentResolver.query(
@@ -40,11 +44,13 @@ object VideoRepository {
                 val widthIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.WIDTH)
                 val heightIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
                 val mimeIndex = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+                val bucketIdIndex = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_ID)
+                val bucketNameIndex = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idIndex)
                     val name = cursor.getString(nameIndex) ?: "未命名视频"
                     val uri = ContentUris.withAppendedId(collection, id)
-                    result += VideoItem(
+                    val item = VideoItem(
                         uri = uri,
                         title = name.substringBeforeLast('.').ifBlank { name },
                         fileName = name,
@@ -55,10 +61,33 @@ object VideoRepository {
                         height = cursor.getInt(heightIndex),
                         mimeType = cursor.getString(mimeIndex),
                     )
+                    val bucketId = if (bucketIdIndex >= 0) cursor.getString(bucketIdIndex) else null
+                    val bucketName = if (bucketNameIndex >= 0) cursor.getString(bucketNameIndex) else null
+                    result += Entry(
+                        item = item,
+                        bucketId = bucketId?.takeIf { it.isNotBlank() } ?: "unknown",
+                        bucketName = bucketName?.takeIf { it.isNotBlank() } ?: "未知文件夹",
+                    )
                 }
             }
         }
         return result
+    }
+
+    fun queryVideos(context: Context): List<VideoItem> = queryEntries(context).map { it.item }
+
+    /** 按 MediaStore bucket（文件夹）聚合全部本地视频，文件夹按名称排序 */
+    fun queryFolders(context: Context): List<VideoFolder> {
+        return queryEntries(context)
+            .groupBy { it.bucketId }
+            .map { (bucketId, entries) ->
+                VideoFolder(
+                    bucketId = bucketId,
+                    name = entries.first().bucketName,
+                    videos = entries.map { it.item },
+                )
+            }
+            .sortedWith(compareBy({ it.name.lowercase() }, { it.bucketId }))
     }
 
     /** 解析通过「打开文件」或外部 Intent 传入的 Uri（SAF content:// 或 file://） */
