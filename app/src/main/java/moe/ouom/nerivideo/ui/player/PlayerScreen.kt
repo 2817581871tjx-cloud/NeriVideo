@@ -23,6 +23,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.BottomSheetDefaults
@@ -91,7 +93,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -136,7 +140,7 @@ import moe.ouom.nerivideo.player.PowerSample
 import moe.ouom.nerivideo.player.VideoDecoderMode
 import moe.ouom.nerivideo.player.VideoPlayerEngine
 import moe.ouom.nerivideo.ui.components.formatMultiplier
-import moe.ouom.nerivideo.ui.effects.EffectsQuickSheet
+import moe.ouom.nerivideo.ui.effects.EffectsInlineOverlay
 import moe.ouom.nerivideo.ui.effects.SpeedQuickSheet
 import moe.ouom.nerivideo.settings.HdrCalibration
 import moe.ouom.nerivideo.settings.PlaybackSettingsStore
@@ -204,6 +208,7 @@ fun PlayerScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
+    var lockButtonVisible by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var scrubMs by remember { mutableStateOf<Long?>(null) }
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
@@ -217,7 +222,10 @@ fun PlayerScreen(
     var panel by remember { mutableStateOf<PlayerPanel?>(null) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEffectsSheet by remember { mutableStateOf(false) }
+    var longPressBoostActive by remember { mutableStateOf(false) }
+    var longPressSuppressTapUntil by remember { mutableLongStateOf(0L) }
     val playSpeed = soundState.speed
+    val hapticFeedback = LocalHapticFeedback.current
 
     // ---- v1.1.0：播放设置 / 字幕 / HDR / 性能
     val playbackStore = remember { PlaybackSettingsStore.get(context) }
@@ -757,6 +765,14 @@ fun PlayerScreen(
         }
     }
 
+    // 锁定后边缘锁按钮显示 3 秒自动消失，点屏幕时再呼出
+    LaunchedEffect(locked, lockButtonVisible, interactionTick) {
+        if (locked && lockButtonVisible) {
+            delay(3_000L)
+            lockButtonVisible = false
+        }
+    }
+
     // ------------------------------------------------------------ 自动隐藏控制栏
     LaunchedEffect(interactionTick, isPlaying, locked, scrubMs, panel, showSpeedSheet, showEffectsSheet, showSubtitleStyleSheet, showHdrSheet, showSyncSheet, showVideoInfo, playbackState) {
         if (isPlaying && !locked && scrubMs == null && panel == null && !showSpeedSheet && !showEffectsSheet && !showSubtitleStyleSheet && !showHdrSheet && !showSyncSheet && !showVideoInfo && playbackState == Player.STATE_READY) {
@@ -797,6 +813,22 @@ fun PlayerScreen(
         }
         onDispose {}
     }
+    DisposableEffect(controller) {
+        onDispose {
+            longPressBoostActive = false
+            controller.restoreTemporarySpeed()
+        }
+    }
+    LaunchedEffect(locked, panel, showSpeedSheet, showEffectsSheet, showSubtitleStyleSheet, showHdrSheet, showSyncSheet, showVideoInfo) {
+        if (locked || panel != null || showSpeedSheet || showEffectsSheet || showSubtitleStyleSheet || showHdrSheet || showSyncSheet || showVideoInfo) {
+            if (longPressBoostActive) {
+                longPressBoostActive = false
+                longPressSuppressTapUntil = android.os.SystemClock.uptimeMillis() + 260L
+                controller.restoreTemporarySpeed()
+            }
+        }
+    }
+
     DisposableEffect(activity) {
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -815,6 +847,11 @@ fun PlayerScreen(
                 // 切到后台时尽早暂停、撤销帧率提示并取消常亮，避免 SurfaceView 销毁瞬间与媒体渲染/刷新率切换打架
                 Lifecycle.Event.ON_PAUSE -> {
                     inForeground = false
+                    if (longPressBoostActive) {
+                        longPressBoostActive = false
+                        longPressSuppressTapUntil = android.os.SystemClock.uptimeMillis() + 260L
+                        controller.restoreTemporarySpeed()
+                    }
                     if (player.isPlaying) player.pause()
                     releaseSurfaceFrameRate()
                     runCatching { win?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
@@ -962,12 +999,14 @@ fun PlayerScreen(
 
     fun setLocked(value: Boolean) {
         locked = value
+        lockButtonVisible = value
         activity?.requestedOrientation = if (value) {
             ActivityInfo.SCREEN_ORIENTATION_LOCKED
         } else {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR
         }
         controlsVisible = true
+        interactionTick++
     }
 
     // v1.1.7：手势层从根 Box 挪到独立透明 Box，放在视频/字幕 AndroidView 之上，避免 AndroidView 拦截点击
@@ -976,16 +1015,56 @@ fun PlayerScreen(
     .pointerInput(locked) {
         detectTapGestures(
             onTap = {
-                if (locked) {
-                    controlsVisible = !controlsVisible
-                } else {
-                    controlsVisible = !controlsVisible
-                    interactionTick++
+                // 长按倍速松手时不再误触发单击（避免把控制栏重新弹出来）
+                if (android.os.SystemClock.uptimeMillis() > longPressSuppressTapUntil) {
+                    if (locked) {
+                        // 锁定时点击画面只呼出边缘锁按钮（不直接解锁，避免误触）
+                        lockButtonVisible = true
+                        interactionTick++
+                    } else {
+                        controlsVisible = !controlsVisible
+                        interactionTick++
+                    }
                 }
             },
             onDoubleTap = {
                 if (!locked) {
                     togglePlayPause()
+                }
+            },
+        )
+    }
+    // v1.4.0：长按画面临时 2 倍速，松手恢复原倍速（不写入持久化设置）
+    .pointerInput(locked) {
+        if (locked) return@pointerInput
+        detectDragGesturesAfterLongPress(
+            onDragStart = {
+                if (player.isPlaying) {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    longPressSuppressTapUntil = Long.MAX_VALUE
+                    controller.startTemporarySpeed(2.0f)
+                    longPressBoostActive = true
+                    controlsVisible = false
+                    interactionTick++
+                }
+            },
+            onDrag = { change, _ ->
+                change.consume()
+            },
+            onDragEnd = {
+                if (longPressBoostActive) {
+                    longPressBoostActive = false
+                    longPressSuppressTapUntil = android.os.SystemClock.uptimeMillis() + 260L
+                    controller.restoreTemporarySpeed()
+                    interactionTick++
+                }
+            },
+            onDragCancel = {
+                if (longPressBoostActive) {
+                    longPressBoostActive = false
+                    longPressSuppressTapUntil = android.os.SystemClock.uptimeMillis() + 260L
+                    controller.restoreTemporarySpeed()
+                    interactionTick++
                 }
             },
         )
@@ -1312,18 +1391,6 @@ fun PlayerScreen(
             }
         }
 
-        // 锁屏提示
-        if (locked) {
-            AnimatedVisibility(
-                visible = controlsVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.Center),
-            ) {
-                PillButton(text = stringResource(R.string.player_unlock)) { setLocked(false) }
-            }
-        }
-
         // 控制层
         AnimatedVisibility(visible = !locked && fatalError == null, enter = fadeIn(), exit = fadeOut()) {
             if (!controlsVisible) {
@@ -1392,9 +1459,6 @@ fun PlayerScreen(
                             )
                         }
                         TextPillButton(text = stringResource(R.string.player_rotate)) { toggleOrientation() }
-                        IconButton(onClick = { setLocked(true) }) {
-                            Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.player_lock), tint = Color.White)
-                        }
                     }
 
                     // 中央播放控制
@@ -1506,7 +1570,11 @@ fun PlayerScreen(
                             ControlChip(
                                 text = stringResource(R.string.player_effects) + " · " + stringResource(presetNameRes(effectProfile.presetId)),
                                 active = effectProfile.enabled,
-                                onClick = { touch(); showEffectsSheet = true },
+                                onClick = {
+                                    touch()
+                                    controlsVisible = false
+                                    showEffectsSheet = true
+                                },
                             )
                             ControlChip(text = stringResource(R.string.player_subtitle), active = false) { touch(); panel = PlayerPanel.SUBTITLE }
                             ControlChip(text = stringResource(R.string.player_audio_track), active = false) { touch(); panel = PlayerPanel.AUDIO }
@@ -1535,6 +1603,73 @@ fun PlayerScreen(
             }
         }
 
+        // 屏幕锁定：左右边缘同一个按钮点按切换锁定/解锁（锁定时常驻，解锁后随控制栏显示）
+        if (fatalError == null && ((locked && lockButtonVisible) || (!locked && controlsVisible))) {
+            val lockLabel = stringResource(if (locked) R.string.player_unlock else R.string.player_lock)
+            val lockButtonModifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    setLocked(!locked)
+                }
+            val lockIcon = if (locked) Icons.Filled.LockOpen else Icons.Filled.Lock
+            Box(
+                modifier = lockButtonModifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = lockIcon,
+                    contentDescription = lockLabel,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Box(
+                modifier = lockButtonModifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = lockIcon,
+                    contentDescription = lockLabel,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+
+        // 长按倍速提示
+        if (longPressBoostActive) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 16.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "2.0x 倍速中",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "松手恢复",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+            }
+        }
+
         // v1.3.0：视频信息浮层（覆盖控制层与手势层，点击空白不穿透）
         if (showVideoInfo) {
             val infoSnapshot = remember(tracksVersion, infoTick, playSpeed, playbackSettings.hdrToneMapping) {
@@ -1556,14 +1691,17 @@ fun PlayerScreen(
         SpeedQuickSheet(
             controller = controller,
             onDismiss = { showSpeedSheet = false; touch() },
-            onOpenSettings = { showSpeedSheet = false; onOpenSettings() },
+            onOpenSettings = {
+                showSpeedSheet = false
+                controlsVisible = false
+                showEffectsSheet = true
+            },
         )
     }
     if (showEffectsSheet) {
-        EffectsQuickSheet(
+        EffectsInlineOverlay(
             controller = controller,
             onDismiss = { showEffectsSheet = false; touch() },
-            onOpenSettings = { showEffectsSheet = false; onOpenSettings() },
         )
     }
     if (showHdrSheet) {

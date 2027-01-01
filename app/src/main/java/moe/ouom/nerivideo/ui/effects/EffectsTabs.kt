@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -388,7 +391,7 @@ internal fun PresetsTab(settings: AudioEffectsSettings, profile: AudioEffectsPro
 // ------------------------------------------------------------------ 2. 均衡器
 
 @Composable
-internal fun EqualizerTab(settings: AudioEffectsSettings, sound: AudioEffectsSound, editor: EffectsEditor) {
+internal fun EqualizerTab(settings: AudioEffectsSettings, sound: AudioEffectsSound, editor: EffectsEditor, inline: Boolean = false) {
     val context = LocalContext.current
     var selectedBand by rememberSaveable { mutableIntStateOf(3) }
     var showImport by remember { mutableStateOf(false) }
@@ -402,54 +405,58 @@ internal fun EqualizerTab(settings: AudioEffectsSettings, sound: AudioEffectsSou
             checked = eqOn,
             onCheckedChange = { enabled -> editor.sound { it.withSectionEnabled(AudioEffectsSoundSection.EQUALIZER, enabled) } },
         )
-        SectionIntro(title = stringResource(R.string.audio_effects_eq_title), description = stringResource(R.string.audio_effects_eq_desc))
-        AudioEffectsEqualizerGraph(
-            sound = sound,
-            selectedBand = selectedBand,
-            onSelectBand = { selectedBand = it },
-            onBandChange = { index, gain ->
-                editor.sound { current ->
-                    val bands = current.equalizerBandsDb.toMutableList()
-                    if (index in bands.indices) bands[index] = gain
-                    current.copy(equalizerBandsDb = bands)
+        if (inline) {
+            InlineGraphicEqualizer(sound = sound, enabled = eqOn, editor = editor)
+        } else {
+            SectionIntro(title = stringResource(R.string.audio_effects_eq_title), description = stringResource(R.string.audio_effects_eq_desc))
+            AudioEffectsEqualizerGraph(
+                sound = sound,
+                selectedBand = selectedBand,
+                onSelectBand = { selectedBand = it },
+                onBandChange = { index, gain ->
+                    editor.sound { current ->
+                        val bands = current.equalizerBandsDb.toMutableList()
+                        if (index in bands.indices) bands[index] = gain
+                        current.copy(equalizerBandsDb = bands)
+                    }
+                },
+                interactive = eqOn,
+            )
+            // 选中频段微调
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                IconButton(onClick = { selectedBand = (selectedBand + 9) % 10 }, enabled = eqOn) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.audio_effects_eq_band_previous))
                 }
-            },
-            interactive = eqOn,
-        )
-        // 选中频段微调
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            IconButton(onClick = { selectedBand = (selectedBand + 9) % 10 }, enabled = eqOn) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.audio_effects_eq_band_previous))
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val gain = sound.equalizerBandsDb.getOrElse(selectedBand) { 0f }
-                Text(
-                    text = "${formatFrequency(AudioEffectsGraphicBandFrequenciesHz[selectedBand])} · ${formatSignedDb(gain)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (eqOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SmallActionButton(
-                        text = "−0.5 dB",
-                        enabled = eqOn,
-                        onClick = { nudgeBand(sound, selectedBand, -0.5f, editor) },
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val gain = sound.equalizerBandsDb.getOrElse(selectedBand) { 0f }
+                    Text(
+                        text = "${formatFrequency(AudioEffectsGraphicBandFrequenciesHz[selectedBand])} · ${formatSignedDb(gain)}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (eqOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    SmallActionButton(
-                        text = "+0.5 dB",
-                        enabled = eqOn,
-                        onClick = { nudgeBand(sound, selectedBand, +0.5f, editor) },
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SmallActionButton(
+                            text = "−0.5 dB",
+                            enabled = eqOn,
+                            onClick = { nudgeBand(sound, selectedBand, -0.5f, editor) },
+                        )
+                        SmallActionButton(
+                            text = "+0.5 dB",
+                            enabled = eqOn,
+                            onClick = { nudgeBand(sound, selectedBand, +0.5f, editor) },
+                        )
+                    }
+                }
+                IconButton(onClick = { selectedBand = (selectedBand + 1) % 10 }, enabled = eqOn) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.audio_effects_eq_band_next))
                 }
             }
-            IconButton(onClick = { selectedBand = (selectedBand + 1) % 10 }, enabled = eqOn) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.audio_effects_eq_band_next))
-            }
+            Note(stringResource(R.string.audio_effects_eq_hint))
         }
-        Note(stringResource(R.string.audio_effects_eq_hint))
         SliderRow(
             title = stringResource(R.string.audio_effects_preamp),
             description = stringResource(R.string.audio_effects_preamp_desc),
@@ -600,6 +607,58 @@ internal fun EqualizerTab(settings: AudioEffectsSettings, sound: AudioEffectsSou
                 },
                 onDismiss = { editingBand = null },
             )
+        }
+    }
+}
+
+/** 播放页内嵌均衡器：竖排滑杆 + 实时 dB 读数，布局与 NeriPlayer 的悬浮均衡器一致 */
+@Composable
+private fun InlineGraphicEqualizer(sound: AudioEffectsSound, enabled: Boolean, editor: EffectsEditor) {
+    val textColor = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            AudioEffectsGraphicBandFrequenciesHz.forEachIndexed { index, freq ->
+                val gain = sound.equalizerBandsDb.getOrElse(index) { 0f }
+                Column(
+                    modifier = Modifier.width(56.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = formatSignedDb(gain),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = textColor,
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier.height(156.dp).fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        NeriSlider(
+                            value = gain,
+                            onValueChange = { raw ->
+                                val next = snapToStep(raw, 0.5f)
+                                editor.sound { current ->
+                                    val bands = current.equalizerBandsDb.toMutableList()
+                                    if (index in bands.indices) bands[index] = next
+                                    current.copy(equalizerBandsDb = bands)
+                                }
+                            },
+                            valueRange = -12f..12f,
+                            enabled = enabled,
+                            modifier = Modifier.width(136.dp).rotate(-90f),
+                        )
+                    }
+                    Text(
+                        text = formatFrequency(freq),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }

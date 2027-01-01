@@ -34,7 +34,7 @@ import moe.ouom.nerivideo.ui.components.NeriTopBar
 import moe.ouom.nerivideo.ui.components.Note
 import moe.ouom.nerivideo.ui.components.SwitchRow
 
-private fun channelLayoutLabel(channels: Int): String = when (channels) {
+internal fun channelLayoutLabel(channels: Int): String = when (channels) {
     3 -> "2.1"
     4 -> "4.0"
     5 -> "5.0"

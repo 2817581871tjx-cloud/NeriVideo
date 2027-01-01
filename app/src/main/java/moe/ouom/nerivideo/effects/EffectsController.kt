@@ -59,6 +59,8 @@ class EffectsController private constructor(context: Context) {
 
     private var player: ExoPlayer? = null
     private var persistJob: Job? = null
+    private var temporarySpeedActive = false
+    private var temporarySpeedBase: PlaybackSoundState? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val deviceCallback = object : AudioDeviceCallback() {
@@ -105,11 +107,41 @@ class EffectsController private constructor(context: Context) {
     }
 
     fun detachPlayer(exoPlayer: ExoPlayer?) {
-        if (player === exoPlayer) player = null
+        if (player === exoPlayer) {
+            player = null
+            temporarySpeedActive = false
+            temporarySpeedBase = null
+        }
+    }
+
+    /**
+     * 长按倍速：临时把播放速度切到 multiplier（不改持久化设置、不覆盖用户原本的倍速/音调），
+     * 松手后调用 restoreTemporarySpeed() 恢复原状态。
+     */
+    fun startTemporarySpeed(multiplier: Float = 2.0f) {
+        if (temporarySpeedActive) return
+        val base = _sound.value
+        temporarySpeedBase = base
+        temporarySpeedActive = true
+        val speed = normalizePlaybackSpeed(multiplier)
+        val pitch = if (_settings.value.speedPitchLinked) {
+            speed.coerceIn(MIN_PLAYBACK_PITCH, MAX_PLAYBACK_PITCH)
+        } else {
+            base.pitch
+        }
+        applySound(PlaybackSoundState(speed = speed, pitch = pitch))
+    }
+
+    fun restoreTemporarySpeed() {
+        val base = temporarySpeedBase ?: return
+        temporarySpeedActive = false
+        temporarySpeedBase = null
+        applySound(base)
     }
 
     /** 与 NeriPlayer AudioEffectsEditor.speed 相同：联动时音调跟随倍速（唱片效果） */
     fun changeSpeed(rawSpeed: Float, linked: Boolean) {
+        if (temporarySpeedActive) restoreTemporarySpeed()
         val speed = normalizePlaybackSpeed(rawSpeed)
         val pitch = if (linked) {
             speed.coerceIn(MIN_PLAYBACK_PITCH, MAX_PLAYBACK_PITCH)
@@ -127,6 +159,10 @@ class EffectsController private constructor(context: Context) {
     }
 
     fun resetSpeedAndPitch() {
+        if (temporarySpeedActive) {
+            temporarySpeedActive = false
+            temporarySpeedBase = null
+        }
         update { it.copy(storedSpeed = DEFAULT_PLAYBACK_SPEED, storedPitch = DEFAULT_PLAYBACK_PITCH) }
         applySound(PlaybackSoundState())
     }

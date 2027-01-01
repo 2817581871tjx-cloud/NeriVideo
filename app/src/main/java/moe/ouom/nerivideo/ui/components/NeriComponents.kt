@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,6 +61,9 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/** 播放页内嵌音效浮层：卡片与胶囊改为半透明，直接透出视频画面 */
+val LocalNeriInlinePanel = staticCompositionLocalOf { false }
 
 // ------------------------------------------------------------------ 数值格式化
 
@@ -162,15 +166,18 @@ fun NeriChoiceChip(
     enabled: Boolean = true,
 ) {
     val primary = MaterialTheme.colorScheme.primary
+    val inlinePanel = LocalNeriInlinePanel.current
     val shape = RoundedCornerShape(50)
     val background = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
+        !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.35f)
         selected -> primary.copy(alpha = 0.22f)
+        inlinePanel -> Color.Transparent
         else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val borderColor = when {
         !enabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        selected -> primary.copy(alpha = 0.65f)
+        selected -> primary.copy(alpha = 0.75f)
+        inlinePanel -> Color.White.copy(alpha = 0.28f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
     val textColor = when {
@@ -518,10 +525,11 @@ fun NeriCard(
     contentPadding: PaddingValues = PaddingValues(vertical = 6.dp),
     content: @Composable () -> Unit,
 ) {
+    val inlinePanel = LocalNeriInlinePanel.current
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (inlinePanel) Color.Black.copy(alpha = 0.26f) else MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(modifier = Modifier.padding(contentPadding)) { content() }
     }
