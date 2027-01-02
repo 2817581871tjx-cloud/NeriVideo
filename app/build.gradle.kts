@@ -16,8 +16,8 @@ android {
         applicationId = "moe.ouom.nerivideo"
         minSdk = 28
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.3.12"
+        versionCode = 28
+        versionName = "1.3.13"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }

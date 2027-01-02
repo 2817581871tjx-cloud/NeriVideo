@@ -213,6 +213,10 @@ fun PlayerScreen(
     var scrubMs by remember { mutableStateOf<Long?>(null) }
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
     var dragBaseMs by remember { mutableLongStateOf(0L) }
+    var gestureSeeking by remember { mutableStateOf(false) }
+    var wasPlayingBeforeGestureSeek by remember { mutableStateOf(false) }
+    var lastGestureSeekAt by remember { mutableLongStateOf(0L) }
+    var lastGestureSeekTarget by remember { mutableLongStateOf(-1L) }
     var toastText by remember { mutableStateOf<String?>(null) }
     var fatalError by remember { mutableStateOf<String?>(null) }
     var retryStage by remember { mutableIntStateOf(0) } // 0 未重试 1 已切 FFmpeg 解封装 2 已切 FFmpeg 软解
@@ -1079,6 +1083,12 @@ fun PlayerScreen(
                 startPos = player.currentPosition.coerceAtLeast(0L)
                 dragBaseMs = startPos
                 seekPreviewMs = startPos
+                gestureSeeking = true
+                wasPlayingBeforeGestureSeek = player.playWhenReady
+                lastGestureSeekAt = 0L
+                lastGestureSeekTarget = -1L
+                // 拖动期间先暂停，配合节流 seek 让画面随着手指实时刷新到目标帧
+                if (wasPlayingBeforeGestureSeek) player.pause()
             },
             onHorizontalDrag = { change, dragAmount ->
                 change.consume()
@@ -1090,16 +1100,36 @@ fun PlayerScreen(
                 val delta = (totalDx / width * spanMs).toLong()
                 val target = (startPos + delta).coerceIn(0L, total)
                 seekPreviewMs = target
+                positionMs = target
+                val now = android.os.SystemClock.uptimeMillis()
+                // 约 12fps 节流：既让画面跟随手势，又避免高频 seek 压垮解码器
+                if (target != lastGestureSeekTarget && now - lastGestureSeekAt >= 80L) {
+                    lastGestureSeekAt = now
+                    lastGestureSeekTarget = target
+                    player.seekTo(target)
+                }
             },
             onDragEnd = {
-                seekPreviewMs?.let { target ->
-                    player.seekTo(target)
-                    positionMs = target
-                }
+                val target = seekPreviewMs ?: startPos
+                player.seekTo(target)
+                positionMs = target
                 seekPreviewMs = null
+                gestureSeeking = false
+                if (wasPlayingBeforeGestureSeek) player.play()
+                wasPlayingBeforeGestureSeek = false
                 interactionTick++
             },
-            onDragCancel = { seekPreviewMs = null },
+            onDragCancel = {
+                // 手势被系统打断时回到拖动前位置，避免画面停在临时预览帧
+                val resume = wasPlayingBeforeGestureSeek
+                player.seekTo(startPos)
+                positionMs = startPos
+                seekPreviewMs = null
+                gestureSeeking = false
+                wasPlayingBeforeGestureSeek = false
+                if (resume) player.play()
+                interactionTick++
+            },
         )
     }
     // v1.1.3：左侧上下滑 → 亮度，右侧上下滑 → 音量
@@ -1479,7 +1509,7 @@ fun PlayerScreen(
                                 .clickable { togglePlayPause() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            PlayPauseGlyph(isPlaying = isPlaying, playingState = playbackState == Player.STATE_ENDED, color = Color.White, modifier = Modifier.size(30.dp))
+                            PlayPauseGlyph(isPlaying = isPlaying || (gestureSeeking && wasPlayingBeforeGestureSeek), playingState = playbackState == Player.STATE_ENDED, color = Color.White, modifier = Modifier.size(30.dp))
                         }
                         RoundGlassButton(onClick = { seekBy(10_000L) }) {
                             Text(text = "+10s", style = MaterialTheme.typography.labelMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
